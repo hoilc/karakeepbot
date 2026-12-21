@@ -249,22 +249,31 @@ func (kb KarakeepBot) parseMessage(ctx context.Context, msg TelegramMessage) (Bo
 		return kb.handlePhotoMessage(ctx, msg, sourceURL)
 	}
 
-	if sourceURL != "" {
-		lb := NewLinkBookmark(sourceURL)
-		lb.Title = extractTitle(msg.Text)
-
-		var parts []string
-		if text := strings.TrimSpace(msg.Text); text != "" {
-			parts = append(parts, text)
+	// Forwarded channel posts keep the message text as the bookmark content and
+	// attach the original post link as sourceUrl.
+	if sourceURL != "" && strings.TrimSpace(msg.Text) != "" {
+		if validation.ValidateURL(msg.Text) == nil {
+			return NewLinkBookmark(msg.Text), nil
 		}
+
+		tb := NewTextBookmark(msg.Text, sourceURL)
+		var parts []string
 		if entityURLs := msg.EntityURLs(); len(entityURLs) > 0 {
 			parts = append(parts, "Links:\n"+strings.Join(entityURLs, "\n"))
 		}
 		if ctxNote := msg.ContextNote(); ctxNote != "" {
 			parts = append(parts, ctxNote)
 		}
-		lb.Note = strings.Join(parts, "\n\n")
+		tb.Note = strings.Join(parts, "\n\n")
 
+		return tb, nil
+	}
+
+	// Channel posts without text (e.g. video) are still bookmarked by linking
+	// the original post.
+	if sourceURL != "" {
+		lb := NewLinkBookmark(sourceURL)
+		lb.Note = msg.ContextNote()
 		return lb, nil
 	}
 
