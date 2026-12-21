@@ -22,9 +22,9 @@ import (
 	"github.com/Madh93/karakeepbot/internal/validation"
 )
 
-// maxTagRetries is the number of times to wait for Karakeep AI tagging to
-// complete before proceeding. At 5s per retry, 6 retries = ~30s timeout.
-const maxTagRetries = 6
+// maxTagWait is the maximum time to wait for Karakeep AI tagging to complete
+// before proceeding.
+const maxTagWait = 60 * time.Second
 
 // KarakeepBot represents the bot with its dependencies, including the Karakeep
 // client, Telegram bot, logger and other options.
@@ -212,9 +212,9 @@ func (kb KarakeepBot) isThreadIdAllowed(threadId int) bool {
 }
 
 // waitForTagCompletion polls the bookmark tagging status until it succeeds,
-// fails, or the retry timeout is reached. Returns the updated bookmark.
+// fails, or the timeout is reached. Returns the updated bookmark.
 func (kb *KarakeepBot) waitForTagCompletion(ctx context.Context, bookmark *KarakeepBookmark) (*KarakeepBookmark, error) {
-	retries := 0
+	deadline := time.Now().Add(maxTagWait)
 	for {
 		var err error
 		bookmark, err = kb.karakeep.RetrieveBookmarkById(ctx, bookmark.Id)
@@ -227,13 +227,16 @@ func (kb *KarakeepBot) waitForTagCompletion(ctx context.Context, bookmark *Karak
 		if *bookmark.TaggingStatus == karakeep.BookmarkTaggingStatusFailure {
 			return nil, fmt.Errorf("bookmark tagging failed")
 		}
-		retries++
-		if retries >= maxTagRetries {
+		if time.Now().After(deadline) {
 			kb.logger.Warn("Bookmark tagging did not complete within timeout, proceeding anyway", bookmark.Attrs()...)
 			return bookmark, nil
 		}
 		kb.logger.Debug(fmt.Sprintf("Bookmark is still pending, waiting %d seconds before retrying", kb.waitInterval), bookmark.Attrs()...)
-		time.Sleep(time.Duration(kb.waitInterval) * time.Second)
+		wait := time.Duration(kb.waitInterval) * time.Second
+		if remaining := time.Until(deadline); wait > remaining {
+			wait = remaining
+		}
+		time.Sleep(wait)
 	}
 }
 
