@@ -126,6 +126,7 @@ func TestParseMessageForwardedChannelDocument(t *testing.T) {
 		FileID:   "doc-1",
 		FileName: "novel.txt",
 		MimeType: "text/plain",
+		FileSize: 2048,
 	}
 
 	b, err := bot.parseMessage(context.Background(), msg)
@@ -137,7 +138,7 @@ func TestParseMessageForwardedChannelDocument(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected *TextBookmark, got %T", b)
 	}
-	if expected := "novel.txt\n\n这是说明文本"; tb.Text != expected {
+	if expected := "novel.txt (2.0 KB)\n\n这是说明文本"; tb.Text != expected {
 		t.Errorf("expected text %q, got %q", expected, tb.Text)
 	}
 	if tb.SourceUrl == nil || *tb.SourceUrl != "https://t.me/testchannel/42" {
@@ -192,6 +193,26 @@ func TestParseMessageDirectDocumentHasNoSourceURL(t *testing.T) {
 	}
 	if tb.SourceUrl != nil {
 		t.Errorf("expected no source URL, got %v", tb.SourceUrl)
+	}
+}
+
+func TestFormatFileSize(t *testing.T) {
+	tests := []struct {
+		size     int64
+		expected string
+	}{
+		{0, "0 B"},
+		{512, "512 B"},
+		{2048, "2.0 KB"},
+		{321695, "314.2 KB"},
+		{5 * 1024 * 1024, "5.0 MB"},
+		{2 * 1024 * 1024 * 1024, "2.0 GB"},
+	}
+
+	for _, tt := range tests {
+		if got := formatFileSize(tt.size); got != tt.expected {
+			t.Errorf("formatFileSize(%d) = %q, expected %q", tt.size, got, tt.expected)
+		}
 	}
 }
 

@@ -339,9 +339,9 @@ func extractEmbeddedURL(text string) string {
 }
 
 // newDocumentBookmark builds a text bookmark from a document message. The
-// bookmark content starts with the document file name followed by the message
-// caption, since Karakeep does not support generic file attachments and its
-// link bookmarks do not show the caption by default.
+// bookmark content starts with the document file name and size followed by the
+// message caption, since Karakeep does not support generic file attachments and
+// its link bookmarks do not show the caption by default.
 func newDocumentBookmark(msg TelegramMessage, sourceURL string) *TextBookmark {
 	fileName := strings.TrimSpace(msg.Document.FileName)
 	if fileName == "" {
@@ -349,11 +349,31 @@ func newDocumentBookmark(msg TelegramMessage, sourceURL string) *TextBookmark {
 	}
 
 	text := fileName
+	if msg.Document.FileSize > 0 {
+		text += fmt.Sprintf(" (%s)", formatFileSize(msg.Document.FileSize))
+	}
 	if caption := strings.TrimSpace(msg.Caption); caption != "" {
 		text += "\n\n" + caption
 	}
 
 	return NewTextBookmark(text, sourceURL)
+}
+
+// formatFileSize formats a size in bytes using binary units.
+func formatFileSize(size int64) string {
+	const unit = 1024
+	if size < unit {
+		return fmt.Sprintf("%d B", size)
+	}
+
+	value := float64(size)
+	for _, suffix := range []string{"KB", "MB", "GB", "TB"} {
+		value /= unit
+		if value < unit {
+			return fmt.Sprintf("%.1f %s", value, suffix)
+		}
+	}
+	return fmt.Sprintf("%.1f PB", value/unit)
 }
 
 // handlePhotoMessage processes a message containing a photo.
