@@ -252,6 +252,12 @@ func (kb KarakeepBot) parseMessage(ctx context.Context, msg TelegramMessage) (Bo
 		return kb.handlePhotoMessage(ctx, msg, sourceURL)
 	}
 
+	// Document messages become text bookmarks: Karakeep has no generic file
+	// attachment support, and link bookmarks hide the caption in its UI.
+	if msg.Document != nil {
+		return newDocumentBookmark(msg, sourceURL), nil
+	}
+
 	// Forwarded channel posts keep the message text as the bookmark content and
 	// attach the original post link as sourceUrl.
 	if sourceURL != "" && strings.TrimSpace(msg.Text) != "" {
@@ -352,6 +358,28 @@ func extractEmbeddedURL(text string) string {
 		}
 	}
 	return ""
+}
+
+// newDocumentBookmark builds a text bookmark from a document message. The
+// bookmark content starts with the document file name followed by the message
+// caption, since Karakeep does not support generic file attachments and its
+// link bookmarks do not show the caption by default.
+func newDocumentBookmark(msg TelegramMessage, sourceURL string) *TextBookmark {
+	fileName := strings.TrimSpace(msg.Document.FileName)
+	if fileName == "" {
+		fileName = "document"
+	}
+
+	text := fileName
+	if caption := strings.TrimSpace(msg.Caption); caption != "" {
+		text += "\n\n" + caption
+	}
+
+	tb := NewTextBookmark(text, sourceURL)
+	if ctxNote := msg.ContextNote(); ctxNote != "" {
+		tb.Note = ctxNote
+	}
+	return tb
 }
 
 // handlePhotoMessage processes a message containing a photo.

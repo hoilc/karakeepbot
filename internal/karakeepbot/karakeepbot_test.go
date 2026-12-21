@@ -118,6 +118,83 @@ func TestParseMessageForwardedChannelWithoutText(t *testing.T) {
 	}
 }
 
+func TestParseMessageForwardedChannelDocument(t *testing.T) {
+	bot := newTestKarakeepBot()
+	msg := forwardedChannelMessage("")
+	msg.Caption = "这是说明文本"
+	msg.Document = &models.Document{
+		FileID:   "doc-1",
+		FileName: "novel.txt",
+		MimeType: "text/plain",
+	}
+
+	b, err := bot.parseMessage(context.Background(), msg)
+	if err != nil {
+		t.Fatalf("parseMessage returned an error: %v", err)
+	}
+
+	tb, ok := b.(*TextBookmark)
+	if !ok {
+		t.Fatalf("expected *TextBookmark, got %T", b)
+	}
+	if expected := "novel.txt\n\n这是说明文本"; tb.Text != expected {
+		t.Errorf("expected text %q, got %q", expected, tb.Text)
+	}
+	if tb.SourceUrl == nil || *tb.SourceUrl != "https://t.me/testchannel/42" {
+		t.Errorf("expected source URL https://t.me/testchannel/42, got %v", tb.SourceUrl)
+	}
+	if !strings.Contains(tb.Note, "From Telegram") {
+		t.Errorf("expected note to contain Telegram origin, got %q", tb.Note)
+	}
+}
+
+func TestParseMessageForwardedChannelDocumentWithoutCaption(t *testing.T) {
+	bot := newTestKarakeepBot()
+	msg := forwardedChannelMessage("")
+	msg.Document = &models.Document{
+		FileID:   "doc-1",
+		FileName: "novel.txt",
+		MimeType: "text/plain",
+	}
+
+	b, err := bot.parseMessage(context.Background(), msg)
+	if err != nil {
+		t.Fatalf("parseMessage returned an error: %v", err)
+	}
+
+	tb, ok := b.(*TextBookmark)
+	if !ok {
+		t.Fatalf("expected *TextBookmark, got %T", b)
+	}
+	if tb.Text != "novel.txt" {
+		t.Errorf("expected text novel.txt, got %q", tb.Text)
+	}
+}
+
+func TestParseMessageDirectDocumentHasNoSourceURL(t *testing.T) {
+	bot := newTestKarakeepBot()
+	msg := TelegramMessage{
+		Caption:  "说明文本",
+		Document: &models.Document{FileID: "doc-1", FileName: "notes.txt"},
+	}
+
+	b, err := bot.parseMessage(context.Background(), msg)
+	if err != nil {
+		t.Fatalf("parseMessage returned an error: %v", err)
+	}
+
+	tb, ok := b.(*TextBookmark)
+	if !ok {
+		t.Fatalf("expected *TextBookmark, got %T", b)
+	}
+	if expected := "notes.txt\n\n说明文本"; tb.Text != expected {
+		t.Errorf("expected text %q, got %q", expected, tb.Text)
+	}
+	if tb.SourceUrl != nil {
+		t.Errorf("expected no source URL, got %v", tb.SourceUrl)
+	}
+}
+
 func TestParseMessageDirectTextHasNoSourceURL(t *testing.T) {
 	bot := newTestKarakeepBot()
 	msg := TelegramMessage{Text: "just a plain message"}
