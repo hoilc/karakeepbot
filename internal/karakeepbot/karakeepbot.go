@@ -169,8 +169,12 @@ func (kb KarakeepBot) handler(ctx context.Context, _ *Bot, update *TelegramUpdat
 			return
 		}
 	} else {
-		// Add hashtags
-		msg.Text = msg.Text + "\n\n" + hashtags
+		// Send back the actual bookmark content, which for document messages is
+		// the file name, size and caption instead of the empty message text.
+		msg.Text = replyText(b, msg)
+		if hashtags != "" {
+			msg.Text += "\n\n" + hashtags
+		}
 
 		// Send back new message with hashtags
 		kb.logger.Debug("Sending updated message with hashtags", msg.Attrs()...)
@@ -188,6 +192,16 @@ func (kb KarakeepBot) handler(ctx context.Context, _ *Bot, update *TelegramUpdat
 	}
 
 	kb.logger.Info("Updated message", msg.Attrs()...)
+}
+
+// replyText returns the content to show in the Telegram message sent back after
+// a bookmark is created. Text bookmarks use their saved content, which differs
+// from the original message text for document messages.
+func replyText(b BookmarkType, msg TelegramMessage) string {
+	if tb, ok := b.(*TextBookmark); ok {
+		return tb.Text
+	}
+	return msg.Text
 }
 
 // isChatIdAllowed checks if the chat ID is allowed to receive messages.

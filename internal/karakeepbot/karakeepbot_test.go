@@ -196,6 +196,17 @@ func TestParseMessageDirectDocumentHasNoSourceURL(t *testing.T) {
 	}
 }
 
+func TestReplyText(t *testing.T) {
+	msg := TelegramMessage{Text: "original text"}
+
+	if got := replyText(NewTextBookmark("saved text"), msg); got != "saved text" {
+		t.Errorf("expected text bookmark content, got %q", got)
+	}
+	if got := replyText(NewLinkBookmark("https://example.com"), msg); got != "original text" {
+		t.Errorf("expected original message text, got %q", got)
+	}
+}
+
 func TestFormatFileSize(t *testing.T) {
 	tests := []struct {
 		size     int64
