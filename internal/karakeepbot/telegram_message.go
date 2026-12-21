@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/go-telegram/bot/models"
 )
@@ -155,32 +154,4 @@ func (tm TelegramMessage) ChannelPostLink() string {
 		return ""
 	}
 	return fmt.Sprintf("https://t.me/%s/%d", ch.Chat.Username, ch.MessageID)
-}
-
-// ContextNote builds a short note describing the Telegram origin of the
-// bookmark.
-func (tm TelegramMessage) ContextNote() string {
-	var b strings.Builder
-
-	b.WriteString("📎 From Telegram\n")
-
-	if _, displayName := tm.authorInfo(); displayName != "" {
-		fmt.Fprintf(&b, "✍️ %s\n", displayName)
-	}
-
-	if tm.Chat.Title != "" {
-		fmt.Fprintf(&b, "💬 %s\n", tm.Chat.Title)
-	}
-
-	if tm.Date > 0 {
-		t := time.Unix(int64(tm.Date), 0)
-		fmt.Fprintf(&b, "📅 %s\n", t.Format("2006-01-02 15:04"))
-	}
-
-	return strings.TrimRight(b.String(), "\n")
-}
-
-// MessageTime returns the message timestamp as time.Time.
-func (tm TelegramMessage) MessageTime() time.Time {
-	return time.Unix(int64(tm.Date), 0)
 }

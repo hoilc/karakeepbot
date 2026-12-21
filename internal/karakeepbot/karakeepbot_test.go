@@ -56,8 +56,8 @@ func TestParseMessageForwardedChannelText(t *testing.T) {
 	if tb.SourceUrl == nil || *tb.SourceUrl != "https://t.me/testchannel/42" {
 		t.Errorf("expected source URL https://t.me/testchannel/42, got %v", tb.SourceUrl)
 	}
-	if !strings.Contains(tb.Note, "From Telegram") {
-		t.Errorf("expected note to contain Telegram origin, got %q", tb.Note)
+	if tb.Note != "" {
+		t.Errorf("expected empty note, got %q", tb.Note)
 	}
 }
 
@@ -143,8 +143,8 @@ func TestParseMessageForwardedChannelDocument(t *testing.T) {
 	if tb.SourceUrl == nil || *tb.SourceUrl != "https://t.me/testchannel/42" {
 		t.Errorf("expected source URL https://t.me/testchannel/42, got %v", tb.SourceUrl)
 	}
-	if !strings.Contains(tb.Note, "From Telegram") {
-		t.Errorf("expected note to contain Telegram origin, got %q", tb.Note)
+	if tb.Note != "" {
+		t.Errorf("expected empty note, got %q", tb.Note)
 	}
 }
 

@@ -141,8 +141,8 @@ func (kb KarakeepBot) handler(ctx context.Context, _ *Bot, update *TelegramUpdat
 		kb.logger.Info("Added bookmark to list", append(bookmark.Attrs(), "list_id", kb.listID)...)
 	}
 
-	// Enrich bookmark with Telegram origin metadata
-	kb.logger.Debug("Enriching bookmark with Telegram origin metadata", bookmark.Attrs()...)
+	// Add hashtags from the message as bookmark tags
+	kb.logger.Debug("Adding hashtags from message as bookmark tags", bookmark.Attrs()...)
 	kb.enrichBookmark(ctx, msg, bookmark)
 
 	// Wait until bookmark tags are updated (with a timeout to avoid hanging on
@@ -266,14 +266,9 @@ func (kb KarakeepBot) parseMessage(ctx context.Context, msg TelegramMessage) (Bo
 		}
 
 		tb := NewTextBookmark(msg.Text, sourceURL)
-		var parts []string
 		if entityURLs := msg.EntityURLs(); len(entityURLs) > 0 {
-			parts = append(parts, "Links:\n"+strings.Join(entityURLs, "\n"))
+			tb.Note = "Links:\n" + strings.Join(entityURLs, "\n")
 		}
-		if ctxNote := msg.ContextNote(); ctxNote != "" {
-			parts = append(parts, ctxNote)
-		}
-		tb.Note = strings.Join(parts, "\n\n")
 
 		return tb, nil
 	}
@@ -281,9 +276,7 @@ func (kb KarakeepBot) parseMessage(ctx context.Context, msg TelegramMessage) (Bo
 	// Channel posts without text (e.g. video) are still bookmarked by linking
 	// the original post.
 	if sourceURL != "" {
-		lb := NewLinkBookmark(sourceURL)
-		lb.Note = msg.ContextNote()
-		return lb, nil
+		return NewLinkBookmark(sourceURL), nil
 	}
 
 	if url := msg.ExtractURL(); url != "" {
@@ -299,23 +292,20 @@ func (kb KarakeepBot) parseMessage(ctx context.Context, msg TelegramMessage) (Bo
 	}
 
 	if msg.Text != "" {
-		tb := NewTextBookmark(msg.Text)
-		if ctxNote := msg.ContextNote(); ctxNote != "" {
-			tb.Note = ctxNote
-		}
-		return tb, nil
+		return NewTextBookmark(msg.Text), nil
 	}
 
 	return nil, errors.New("unsupported bookmark type")
 }
 
 // newSimpleLinkBookmark creates a LinkBookmark from a URL and message, with
-// title extracted from the first line and a note combining the message text
-// with Telegram origin context.
+// title extracted from the first line and the message text kept as the note.
 func newSimpleLinkBookmark(url string, msg TelegramMessage) *LinkBookmark {
 	lb := NewLinkBookmark(url)
 	lb.Title = extractTitle(msg.Text)
-	lb.Note = buildNote(msg.Text, msg.ContextNote())
+	if text := strings.TrimSpace(msg.Text); text != "" && text != url {
+		lb.Note = text
+	}
 	return lb
 }
 
@@ -333,18 +323,6 @@ func extractTitle(text string) string {
 		title = string(runes[:150]) + "..."
 	}
 	return title
-}
-
-// buildNote combines the original message text with a context note.
-func buildNote(text, contextNote string) string {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return contextNote
-	}
-	if contextNote == "" {
-		return text
-	}
-	return text + "\n\n" + contextNote
 }
 
 // extractEmbeddedURL finds the first http or https URL within arbitrary text.
@@ -375,11 +353,7 @@ func newDocumentBookmark(msg TelegramMessage, sourceURL string) *TextBookmark {
 		text += "\n\n" + caption
 	}
 
-	tb := NewTextBookmark(text, sourceURL)
-	if ctxNote := msg.ContextNote(); ctxNote != "" {
-		tb.Note = ctxNote
-	}
-	return tb
+	return NewTextBookmark(text, sourceURL)
 }
 
 // handlePhotoMessage processes a message containing a photo.
@@ -430,7 +404,7 @@ func (kb *KarakeepBot) handlePhotoMessage(ctx context.Context, msg TelegramMessa
 
 	kb.logger.Debug("Asset uploaded successfully", "asset_id", asset.AssetId)
 
-	// Get note from caption and append Telegram origin context
+	// Get note from caption
 	note := strings.TrimSpace(msg.Caption)
 
 	// Log source URL for debugging
@@ -438,13 +412,5 @@ func (kb *KarakeepBot) handlePhotoMessage(ctx context.Context, msg TelegramMessa
 		kb.logger.Debug("Creating AssetBookmark with source URL", "source_url", sourceURL)
 	}
 
-	ab := NewAssetBookmark(asset.AssetId, ImageAssetType, note, sourceURL)
-	if ctxNote := msg.ContextNote(); ctxNote != "" {
-		if ab.Note != "" {
-			ab.Note += "\n\n" + ctxNote
-		} else {
-			ab.Note = ctxNote
-		}
-	}
-	return ab, nil
+	return NewAssetBookmark(asset.AssetId, ImageAssetType, note, sourceURL), nil
 }
