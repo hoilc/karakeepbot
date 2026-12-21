@@ -1,7 +1,9 @@
 package karakeepbot
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -186,6 +188,38 @@ func (k Karakeep) AddBookmarkToList(ctx context.Context, listID string, bookmark
 
 	if response.StatusCode() != http.StatusOK && response.StatusCode() != http.StatusNoContent {
 		return fmt.Errorf("received HTTP status: %s", response.Status())
+	}
+
+	return nil
+}
+
+// AddTags attaches human-attached tags to an existing bookmark.
+func (k Karakeep) AddTags(ctx context.Context, bookmarkID string, tagNames []string) error {
+	if len(tagNames) == 0 {
+		return nil
+	}
+
+	type tag struct {
+		TagName string `json:"tagName"`
+	}
+	payload := struct {
+		Tags []tag `json:"tags"`
+	}{}
+	for _, name := range tagNames {
+		payload.Tags = append(payload.Tags, tag{TagName: name})
+	}
+
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("failed to marshal tags: %w", err)
+	}
+
+	response, err := k.PostBookmarksBookmarkIdTagsWithBodyWithResponse(ctx, bookmarkID, "application/json", bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("failed to add tags: %w", err)
+	}
+	if response.StatusCode() != http.StatusOK {
+		return fmt.Errorf("failed to add tags, received HTTP status: %s", response.Status())
 	}
 
 	return nil

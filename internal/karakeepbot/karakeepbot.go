@@ -22,6 +22,10 @@ import (
 	"github.com/Madh93/karakeepbot/internal/validation"
 )
 
+// maxTagRetries is the number of times to wait for Karakeep AI tagging to
+// complete before proceeding. At 5s per retry, 6 retries = ~30s timeout.
+const maxTagRetries = 6
+
 // KarakeepBot represents the bot with its dependencies, including the Karakeep
 // client, Telegram bot, logger and other options.
 type KarakeepBot struct {
@@ -40,7 +44,7 @@ type KarakeepBot struct {
 // clients.
 func New(logger *logging.Logger, config *config.Config) *KarakeepBot {
 	// Initialize FileProcessor
-	fileProcessor, err := fileprocessor.New(&config.FileProcessor)
+	fileProcessor, err := fileprocessor.New(&config.FileProcessor, config.Telegram.ProxyEnabled, config.Telegram.ProxyURL)
 	if err != nil {
 		logger.Fatal("Failed to create file processor", "error", err)
 	}
@@ -137,22 +141,17 @@ func (kb KarakeepBot) handler(ctx context.Context, _ *Bot, update *TelegramUpdat
 		kb.logger.Info("Added bookmark to list", append(bookmark.Attrs(), "list_id", kb.listID)...)
 	}
 
-	// Wait until bookmark tags are updated
+	// Enrich bookmark with Telegram origin metadata
+	kb.logger.Debug("Enriching bookmark with Telegram origin metadata", bookmark.Attrs()...)
+	kb.enrichBookmark(ctx, msg, bookmark)
+
+	// Wait until bookmark tags are updated (with a timeout to avoid hanging on
+	// uncrawlable URLs)
 	kb.logger.Debug("Waiting for bookmark tags to be updated", bookmark.Attrs()...)
-	for {
-		bookmark, err = kb.karakeep.RetrieveBookmarkById(ctx, bookmark.Id)
-		if err != nil {
-			kb.logger.Error("Failed to retrieve bookmark", "error", err)
-			return
-		}
-		if *bookmark.TaggingStatus == karakeep.BookmarkTaggingStatusSuccess {
-			break
-		} else if *bookmark.TaggingStatus == karakeep.BookmarkTaggingStatusFailure {
-			kb.logger.Error("Failed to update bookmark tags", bookmark.AttrsWithError(err)...)
-			return
-		}
-		kb.logger.Debug(fmt.Sprintf("Bookmark is still pending, waiting %d seconds before retrying", kb.waitInterval), bookmark.Attrs()...)
-		time.Sleep(time.Duration(kb.waitInterval) * time.Second)
+	bookmark, err = kb.waitForTagCompletion(ctx, bookmark)
+	if err != nil {
+		kb.logger.Error("Failed to wait for bookmark tagging", "error", err)
+		return
 	}
 
 	// Get hashtags
@@ -212,42 +211,135 @@ func (kb KarakeepBot) isThreadIdAllowed(threadId int) bool {
 	return len(kb.threads) == 0 || slices.Contains(kb.threads, threadId)
 }
 
-// getForwardSourceURL returns the source URL of a forwarded message.
-// For channels, it returns the message URL if the channel has a username.
-func getForwardSourceURL(msg TelegramMessage) string {
-	if msg.ForwardOrigin == nil {
-		return ""
-	}
-
-	if msg.ForwardOrigin.MessageOriginChannel != nil {
-		origin := msg.ForwardOrigin.MessageOriginChannel
-		if origin.Chat.Type == "channel" {
-			if origin.Chat.Username != "" {
-				return fmt.Sprintf("https://t.me/%s/%d", origin.Chat.Username, origin.MessageID)
-			}
+// waitForTagCompletion polls the bookmark tagging status until it succeeds,
+// fails, or the retry timeout is reached. Returns the updated bookmark.
+func (kb *KarakeepBot) waitForTagCompletion(ctx context.Context, bookmark *KarakeepBookmark) (*KarakeepBookmark, error) {
+	retries := 0
+	for {
+		var err error
+		bookmark, err = kb.karakeep.RetrieveBookmarkById(ctx, bookmark.Id)
+		if err != nil {
+			return nil, err
 		}
+		if *bookmark.TaggingStatus == karakeep.BookmarkTaggingStatusSuccess {
+			return bookmark, nil
+		}
+		if *bookmark.TaggingStatus == karakeep.BookmarkTaggingStatusFailure {
+			return nil, fmt.Errorf("bookmark tagging failed")
+		}
+		retries++
+		if retries >= maxTagRetries {
+			kb.logger.Warn("Bookmark tagging did not complete within timeout, proceeding anyway", bookmark.Attrs()...)
+			return bookmark, nil
+		}
+		kb.logger.Debug(fmt.Sprintf("Bookmark is still pending, waiting %d seconds before retrying", kb.waitInterval), bookmark.Attrs()...)
+		time.Sleep(time.Duration(kb.waitInterval) * time.Second)
 	}
-
-	return ""
 }
 
-// parseMessage parses the incoming Telegram message and returns the corresponding Bookmark type.
+// parseMessage parses the incoming Telegram message and returns the
+// corresponding Bookmark type.
 func (kb KarakeepBot) parseMessage(ctx context.Context, msg TelegramMessage) (BookmarkType, error) {
-	sourceURL := getForwardSourceURL(msg)
+	sourceURL := msg.ChannelPostLink()
 	if sourceURL != "" {
 		kb.logger.Debug("Detected forwarded message", "source_url", sourceURL)
 	}
 
-	switch {
-	case msg.Photo != nil:
+	if msg.Photo != nil {
 		return kb.handlePhotoMessage(ctx, msg, sourceURL)
-	case validation.ValidateURL(msg.Text) == nil:
-		return NewLinkBookmark(msg.Text), nil
-	case msg.Text != "":
-		return NewTextBookmark(msg.Text, sourceURL), nil
-	default:
-		return nil, errors.New("unsupported bookmark type")
 	}
+
+	if sourceURL != "" {
+		lb := NewLinkBookmark(sourceURL)
+		lb.Title = extractTitle(msg.Text)
+
+		var parts []string
+		if text := strings.TrimSpace(msg.Text); text != "" {
+			parts = append(parts, text)
+		}
+		if entityURLs := msg.EntityURLs(); len(entityURLs) > 0 {
+			parts = append(parts, "Links:\n"+strings.Join(entityURLs, "\n"))
+		}
+		if ctxNote := msg.ContextNote(); ctxNote != "" {
+			parts = append(parts, ctxNote)
+		}
+		lb.Note = strings.Join(parts, "\n\n")
+
+		return lb, nil
+	}
+
+	if url := msg.ExtractURL(); url != "" {
+		return newSimpleLinkBookmark(url, msg), nil
+	}
+
+	if validation.ValidateURL(msg.Text) == nil {
+		return newSimpleLinkBookmark(msg.Text, msg), nil
+	}
+
+	if url := extractEmbeddedURL(msg.Text); url != "" {
+		return newSimpleLinkBookmark(url, msg), nil
+	}
+
+	if msg.Text != "" {
+		tb := NewTextBookmark(msg.Text)
+		if ctxNote := msg.ContextNote(); ctxNote != "" {
+			tb.Note = ctxNote
+		}
+		return tb, nil
+	}
+
+	return nil, errors.New("unsupported bookmark type")
+}
+
+// newSimpleLinkBookmark creates a LinkBookmark from a URL and message, with
+// title extracted from the first line and a note combining the message text
+// with Telegram origin context.
+func newSimpleLinkBookmark(url string, msg TelegramMessage) *LinkBookmark {
+	lb := NewLinkBookmark(url)
+	lb.Title = extractTitle(msg.Text)
+	lb.Note = buildNote(msg.Text, msg.ContextNote())
+	return lb
+}
+
+// extractTitle returns the first line of text as a title, truncated to 150
+// characters to avoid Karakeep limits.
+func extractTitle(text string) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ""
+	}
+	lines := strings.SplitN(text, "\n", 2)
+	title := strings.TrimSpace(lines[0])
+	runes := []rune(title)
+	if len(runes) > 150 {
+		title = string(runes[:150]) + "..."
+	}
+	return title
+}
+
+// buildNote combines the original message text with a context note.
+func buildNote(text, contextNote string) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return contextNote
+	}
+	if contextNote == "" {
+		return text
+	}
+	return text + "\n\n" + contextNote
+}
+
+// extractEmbeddedURL finds the first http or https URL within arbitrary text.
+// Returns empty string if no URL is found.
+func extractEmbeddedURL(text string) string {
+	words := strings.Fields(text)
+	for _, word := range words {
+		word = strings.TrimRight(word, ",.!?:;)]}")
+		if err := validation.ValidateURL(word); err == nil {
+			return word
+		}
+	}
+	return ""
 }
 
 // handlePhotoMessage processes a message containing a photo.
@@ -298,7 +390,7 @@ func (kb *KarakeepBot) handlePhotoMessage(ctx context.Context, msg TelegramMessa
 
 	kb.logger.Debug("Asset uploaded successfully", "asset_id", asset.AssetId)
 
-	// Get note from caption
+	// Get note from caption and append Telegram origin context
 	note := strings.TrimSpace(msg.Caption)
 
 	// Log source URL for debugging
@@ -306,5 +398,13 @@ func (kb *KarakeepBot) handlePhotoMessage(ctx context.Context, msg TelegramMessa
 		kb.logger.Debug("Creating AssetBookmark with source URL", "source_url", sourceURL)
 	}
 
-	return NewAssetBookmark(asset.AssetId, ImageAssetType, note, sourceURL), nil
+	ab := NewAssetBookmark(asset.AssetId, ImageAssetType, note, sourceURL)
+	if ctxNote := msg.ContextNote(); ctxNote != "" {
+		if ab.Note != "" {
+			ab.Note += "\n\n" + ctxNote
+		} else {
+			ab.Note = ctxNote
+		}
+	}
+	return ab, nil
 }
